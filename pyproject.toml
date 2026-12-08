@@ -23,6 +23,7 @@ db2bibtex-fix-authors = "db2bibtex.zotero_author_complete_cli:main"
 db2bibtex-fix-item-types = "db2bibtex.zotero_item_type_fix_cli:main"
 db2bibtex-sync = "db2bibtex.zotero_sync_cli:main"
 db2ris = "db2bibtex.ris_cli:main"
+edi2zotero = "db2bibtex.edi_zotero_cli:main"
 
 [project.gui-scripts]
 db2bibtex-gui = "db2bibtex.gui:main"

@@ -145,6 +145,9 @@ PUBLISHER_FIELDS = ("publisher", "institution", "university", "company", "label"
 EDITOR_TYPES = {"book", "bookSection", "conferencePaper"}
 
 PUB_NUMBER_TAG = "pub_number:{}"
+# Tag prefix edi2zotero puts on the Dataset items it manages
+# (db2bibtex.edi_zotero.EDI_TAG_PREFIX); sync never adopts those.
+EDI_TAG_PREFIX = "edi:"
 
 
 class ZoteroDepsMissingError(RuntimeError):
@@ -615,6 +618,10 @@ def match_unlinked(lib: Library, rows_by_id: dict, linked_ids: set) -> "tuple[di
         doi = item_doi(data)
         title = data.get("title", "")
         year = year_of(data.get("date"))
+        if any(str(t.get("tag", "")).startswith(EDI_TAG_PREFIX) for t in data.get("tags", [])):
+            # EDI is authoritative for data packages -- edi2zotero owns these.
+            only.append(ZoteroOnly(key, norm_text(title)[:120], year, doi, "EDI data package (edi2zotero) -- kept, not adopted"))
+            continue
         candidates = by_doi.get(doi, []) if doi else []
         match_on = "DOI"
         if not candidates:

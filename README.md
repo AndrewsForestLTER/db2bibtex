@@ -245,6 +245,62 @@ db2bibtex-sync --config db_config.ini --live
 `--collection KEY` puts newly created items in a collection. Run
 `db2bibtex-sync --help` for every flag.
 
+Items tagged `edi:...` belong to `edi2zotero` (next section). Sync reports
+them as Zotero-only and never adopts them, even when a database record has
+the same DOI or title.
+
+## Harvesting EDI data package citations (edi2zotero)
+
+`edi2zotero` keeps one Zotero **Dataset** item per Andrews data package
+published on the Environmental Data Initiative (EDI), always on the
+package's newest revision, so library users can filter by item type. It is
+separate from the LTERMETA publications, and EDI is authoritative for these
+items.
+
+- **Source:** DataCite, not EDI's PASTA API (PASTA refuses anonymous calls).
+  EDI registers every revision's DOI there under prefix `10.6073`. Each
+  revision has its own DOI, so the newest revision per package is kept.
+- **Tracking:** each item carries an `edi:<scope>.<id>` tag, e.g.
+  `edi:knb-lter-and.12197` (no revision). A new revision updates the same
+  item's DOI, version, year and URL.
+- **EDI wins** for title, authors, date, DOI, URL, identifier (package ID
+  with revision), version, repository, type, abstract, language and rights,
+  when EDI has a value. Tags, collections, notes and attachments people add
+  are kept.
+- **Existing items:** an untagged item that already has the DOI of any of
+  the package's revisions, or its EDI landing-page URL, is converted to a
+  Dataset and adopted instead of being duplicated. If that item is linked
+  to an LTERMETA publication (it has a "Source DB" note), it is reported as
+  `ltermeta-conflict` and left alone. Fix the record in LTERMETA so the two
+  tools don't overwrite each other.
+- **Never deletes.** Tagged items whose package has left DataCite are
+  reported as `not-on-edi`.
+
+It reads `[Zotero]` and the optional `[EDI]` section from `db_config.ini`:
+
+```ini
+[EDI]
+; default scope; collection_key is optional (collection for new Dataset items)
+scope = knb-lter-and
+collection_key =
+```
+
+```bash
+edi2zotero --config db_config.ini                  # dry run; review edi_zotero_audit.xlsx
+edi2zotero --config db_config.ini --live --limit 5 # optional cautious first write
+edi2zotero --config db_config.ini --live
+```
+
+### Scheduled runs
+
+`scripts/run_edi2zotero.sh` runs it live, writes a dated audit workbook and
+log to `logs/`, and keeps 26 weeks of them. Example crontab line (Mondays
+04:15):
+
+```cron
+15 4 * * 1 /home/USER/Projects/db2bibtex/scripts/run_edi2zotero.sh
+```
+
 ## Comparing against your Zotero library
 
 A fresh `db2bibtex` export from the database always contains every
