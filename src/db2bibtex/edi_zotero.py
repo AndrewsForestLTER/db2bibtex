@@ -151,6 +151,7 @@ class Plan:
     actions: list = field(default_factory=list)
     skipped_records: list = field(default_factory=list)  # (doi, reason)
     revisions_seen: int = 0
+    edi_package_count: Optional[int] = None  # EDI portal's count; None = check unavailable
 
     def counts(self) -> dict:
         """Number of actions per status."""
@@ -242,24 +243,65 @@ def fetch_datacite(scope: str, session=None, progress: Callable[[str], None] = l
         DataCite record dicts ({"id", "attributes", ...}), all pages.
     """
     if session is None:
-        _require_requests()
-        session = requests.Session()
-        session.headers["User-Agent"] = USER_AGENT
-    params: Optional[dict] = {
-        "prefix": EDI_DOI_PREFIX,
-        "query": f"identifiers.identifier:*{scope}*",
-        "page[size]": DATACITE_PAGE_SIZE,
-        "page[cursor]": 1,
-    }
-    url: Optional[str] = DATACITE_API
-    records: list = []
-    while url:
-        body = _get_json(session, url, params, progress)
-        page = body.get("data", []) or []
-        records.extend(page)
-        url = (body.get("links") or {}).get("next") if page else None
-        params = None  # the "next" link carries the cursor and every filter
-    return records
+        session = _session()
+    by_doi: dict = {}
+    for query in datacite_queries(scope):
+        params: Optional[dict] = {
+            "prefix": EDI_DOI_PREFIX,
+            "query": query,
+            "page[size]": DATACITE_PAGE_SIZE,
+            "page[cursor]": 1,
+        }
+        url: Optional[str] = DATACITE_API
+        while url:
+            body = _get_json(session, url, params, progress)
+            page = body.get("data", []) or []
+            for record in page:
+                by_doi.setdefault(str(record.get("id", "")).lower(), record)
+            url = (body.get("links") or {}).get("next") if page else None
+            params = None  # the "next" link carries the cursor and every filter
+    return list(by_doi.values())
+
+
+def datacite_queries(scope: str) -> list:
+    """The DataCite queries whose union is the scope's records.
+
+    Some EDI registrations (seen 2015-2021) have an empty ``identifiers``
+    list, so the landing-page URL phrase query is the one that finds every
+    package; the identifier query is kept as a belt-and-braces second net.
+    """
+    return [f'url:"{scope}"', f"identifiers.identifier:*{scope}*"]
+
+
+def _session():
+    _require_requests()
+    session = requests.Session()
+    session.headers["User-Agent"] = USER_AGENT
+    return session
+
+
+EDI_BROWSE_URL = "https://portal.edirepository.org/nis/identifierbrowse"
+
+
+def fetch_edi_package_ids(scope: str, session=None, progress: Callable[[str], None] = lambda _m: None) -> Optional[set]:
+    """Package IDs (no revision) on EDI's public scope browse page.
+
+    Used only as a completeness check on the DataCite harvest. Returns None
+    when the page can't be read, so a portal outage never blocks a run.
+    """
+    if session is None:
+        session = _session()
+    try:
+        resp = session.get(EDI_BROWSE_URL, params={"scope": scope}, timeout=HTTP_TIMEOUT_SEC)
+        resp.raise_for_status()
+        ids = set(re.findall(rf"(?<![\w-]){re.escape(scope)}\.(\d+)(?![\d.])", str(resp.text)))
+    except Exception as exc:  # noqa: BLE001 -- the check is advisory
+        progress(f"  EDI package list unavailable ({exc}); skipping completeness check")
+        return None
+    if not ids:
+        progress("  EDI package list page had no package IDs; skipping completeness check")
+        return None
+    return {f"{scope}.{i}" for i in ids}
 
 
 def _package_re(scope: str) -> "re.Pattern":
@@ -538,8 +580,9 @@ def apply_plan(zot, plan: Plan, cfg: Config, progress: Callable[[str], None]) ->
 
 STATUS_ORDER = [
     "error", "create", "created", "adopt", "adopted", "update", "updated",
-    "ltermeta-conflict", "duplicate", "not-on-edi", "unchanged",
+    "missing-from-datacite", "ltermeta-conflict", "duplicate", "not-on-edi", "unchanged",
 ]
+NOT_A_PACKAGE_ROW = {"not-on-edi", "missing-from-datacite"}
 
 
 def write_audit_xlsx(plan: Plan, path: str, cfg: Config) -> None:
@@ -560,7 +603,9 @@ def write_audit_xlsx(plan: Plan, path: str, cfg: Config) -> None:
         ["mode", "dry run (nothing written)" if cfg.dry_run else "live"],
         ["scope", cfg.scope],
         ["DataCite revisions harvested", plan.revisions_seen],
-        ["packages (newest revision each)", sum(1 for a in plan.actions if a.status != "not-on-edi")],
+        ["packages (newest revision each)", sum(1 for a in plan.actions if a.status not in NOT_A_PACKAGE_ROW)],
+        ["packages listed on the EDI portal",
+         "check unavailable" if plan.edi_package_count is None else plan.edi_package_count],
     ]
     summary += [[k, v] for k, v in sorted(plan.counts().items())]
     zsync._sheet(wb, "summary", ["item", "value"], summary, [40, 40])
@@ -585,11 +630,22 @@ def run(cfg: Config, progress_callback: Callable[[str], None] = print, session=N
     if not packages:
         raise RuntimeError(f"DataCite returned no {cfg.scope} packages -- refusing to continue")
 
+    edi_ids = fetch_edi_package_ids(cfg.scope, session=session, progress=progress_callback)
+    missing = sorted(edi_ids - set(packages), key=lambda s: int(s.rsplit(".", 1)[1])) if edi_ids else []
+    if edi_ids is not None:
+        progress_callback(f"EDI portal lists {len(edi_ids)} packages; {len(missing)} not found in DataCite")
+
     progress_callback("Scanning the Zotero library...")
     lib = zsync.scan_library(zot, progress_callback)
     plan = build_plan(lib, packages, zot.item_template(ITEM_TYPE), cfg)
     plan.skipped_records = skipped
     plan.revisions_seen = len(records)
+    plan.edi_package_count = len(edi_ids) if edi_ids is not None else None
+    for sid in missing:
+        plan.actions.append(Action(
+            "missing-from-datacite", package_id=sid,
+            detail="listed on the EDI portal but no DataCite record found -- not imported; check its DOI with EDI",
+        ))
     progress_callback(f"Plan: {plan.counts()}")
 
     if not cfg.dry_run:

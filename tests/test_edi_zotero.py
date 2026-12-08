@@ -79,19 +79,36 @@ def test_group_packages_keeps_newest_revision_and_all_dois():
     assert set(packages) == {"knb-lter-and.5", "knb-lter-and.7"}
 
 
-def test_fetch_datacite_follows_next_links():
+def _resp(data, next_link=None):
+    r = MagicMock(status_code=200)
+    r.json.return_value = {"data": data, "links": {"next": next_link} if next_link else {}}
+    return r
+
+
+def test_fetch_datacite_unions_url_and_identifier_queries_following_next_links():
     session = MagicMock()
-    page1 = MagicMock(status_code=200)
-    page1.json.return_value = {"data": [_record(1, 1)], "links": {"next": "https://api.datacite.org/dois?page%5Bcursor%5D=abc"}}
-    page2 = MagicMock(status_code=200)
-    page2.json.return_value = {"data": [_record(2, 1)], "links": {}}
-    session.get.side_effect = [page1, page2]
+    no_ids = _record(3, 2, identifiers=[])  # the 2015-2021 registrations with no identifiers
+    session.get.side_effect = [
+        _resp([_record(1, 1)], "https://api.datacite.org/dois?page%5Bcursor%5D=abc"),
+        _resp([no_ids]),
+        _resp([_record(1, 1), _record(2, 1)]),  # identifier query: overlaps, no no_ids
+    ]
     records = edi.fetch_datacite("knb-lter-and", session=session)
-    assert len(records) == 2
-    first_params = session.get.call_args_list[0].kwargs["params"]
-    assert first_params["prefix"] == "10.6073"
-    assert first_params["query"] == "identifiers.identifier:*knb-lter-and*"
-    assert session.get.call_args_list[1].kwargs["params"] is None
+    assert sorted(r["id"] for r in records) == ["10.6073/pasta/1r1", "10.6073/pasta/2r1", "10.6073/pasta/3r2"]
+    calls = session.get.call_args_list
+    assert calls[0].kwargs["params"]["prefix"] == "10.6073"
+    assert calls[0].kwargs["params"]["query"] == 'url:"knb-lter-and"'
+    assert calls[1].kwargs["params"] is None
+    assert calls[2].kwargs["params"]["query"] == "identifiers.identifier:*knb-lter-and*"
+
+
+def test_fetch_edi_package_ids_parses_browse_page_and_is_advisory():
+    session = MagicMock()
+    page = MagicMock(text="<a>knb-lter-and.5485</a> <a>knb-lter-and.12197</a> knb-lter-andx.9 knb-lter-and.1.4")
+    session.get.return_value = page
+    assert edi.fetch_edi_package_ids("knb-lter-and", session=session) == {"knb-lter-and.5485", "knb-lter-and.12197"}
+    session.get.side_effect = RuntimeError("portal down")
+    assert edi.fetch_edi_package_ids("knb-lter-and", session=session) is None
 
 
 # --- field mapping ----------------------------------------------------------
@@ -206,11 +223,16 @@ def _zot(parents: list):
     return zot
 
 
-def _session(records):
+def _session(records, edi_page="knb-lter-and.1 knb-lter-and.2"):
+    """DataCite returns records for every query; the EDI browse page lists edi_page."""
     session = MagicMock()
-    resp = MagicMock(status_code=200)
-    resp.json.return_value = {"data": records, "links": {}}
-    session.get.return_value = resp
+
+    def get(url, params=None, timeout=None):
+        if url == edi.EDI_BROWSE_URL:
+            return MagicMock(text=edi_page)
+        return _resp(records)
+
+    session.get.side_effect = get
     return session
 
 
@@ -232,6 +254,17 @@ def test_run_live_respects_limit(monkeypatch, tmp_path):
                    progress_callback=lambda m: None, session=_session([_record(1, 1), _record(2, 1)]))
     assert plan.counts() == {"created": 1, "create": 1}
     assert len(zot.create_items.call_args.args[0]) == 1
+
+
+def test_run_reports_packages_missing_from_datacite(monkeypatch, tmp_path):
+    monkeypatch.setattr(zsync, "get_client", lambda cfg: _zot([]))
+    plan = edi.run(_cfg(audit_path=str(tmp_path / "a.xlsx")), progress_callback=lambda m: None,
+                   session=_session([_record(1, 1)], edi_page="knb-lter-and.1 knb-lter-and.5485"))
+    assert plan.counts() == {"create": 1, "missing-from-datacite": 1}
+    assert plan.edi_package_count == 2
+    summary = dict(load_workbook(tmp_path / "a.xlsx")["summary"].iter_rows(values_only=True))
+    assert summary["packages (newest revision each)"] == 1
+    assert summary["packages listed on the EDI portal"] == 2
 
 
 def test_run_refuses_empty_harvest(monkeypatch, tmp_path):

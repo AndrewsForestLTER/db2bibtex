@@ -260,6 +260,14 @@ items.
 - **Source:** DataCite, not EDI's PASTA API (PASTA refuses anonymous calls).
   EDI registers every revision's DOI there under prefix `10.6073`. Each
   revision has its own DOI, so the newest revision per package is kept.
+  Records are found by landing-page URL (`url:"knb-lter-and"`) plus the
+  identifier field: some registrations from 2015-2021 have an empty
+  identifier list, and an identifier-only search missed 3 of 164 packages.
+- **Completeness check:** every run compares the harvest with EDI's public
+  package list (`portal.edirepository.org/nis/identifierbrowse?scope=...`).
+  A package EDI lists but DataCite lacks shows in the audit as
+  `missing-from-datacite`. If the portal page can't be read, the run goes
+  ahead and the audit summary says the check was unavailable.
 - **Tracking:** each item carries an `edi:<scope>.<id>` tag, e.g.
   `edi:knb-lter-and.12197` (no revision). A new revision updates the same
   item's DOI, version, year and URL.
