@@ -293,6 +293,11 @@ scope = knb-lter-and
 collection_key =
 ```
 
+In the GUI, use the **EDI Datasets** tab (File > Load Config fills the
+Zotero settings, scope and collection). It needs no database connection.
+Before a live run, the confirmation dialog names the Zotero library it will
+write to.
+
 ```bash
 edi2zotero --config db_config.ini                  # dry run; review edi_zotero_audit.xlsx
 edi2zotero --config db_config.ini --live --limit 5 # optional cautious first write
