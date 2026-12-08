@@ -180,6 +180,14 @@ def test_plan_adopts_untagged_item_with_old_revision_doi_and_converts_type():
     assert {"tag": "keep"} in a.data["tags"] and a.data["collections"] == ["C"]
 
 
+def test_plan_adopt_ignores_doi_case():
+    item = {"key": "D1", "version": 1, "itemType": "dataset", "title": "Package 1", "creators": [],
+            "DOI": "10.6073/PASTA/1R1", "tags": []}
+    (a,) = _plan([_record(1, 1)], {"D1": item}).actions
+    assert a.status == "adopt"
+    assert "DOI" not in a.changes and a.data["DOI"] == "10.6073/PASTA/1R1"
+
+
 def test_plan_adopts_by_landing_page_url():
     item = {"key": "W1", "version": 1, "itemType": "webpage", "title": "x", "creators": [],
             "url": "https://portal.edirepository.org/nis/mapbrowse?packageid=knb-lter-and.1.1", "tags": []}

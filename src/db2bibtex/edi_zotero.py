@@ -443,6 +443,8 @@ def apply_dataset_fields(data: dict, wanted: dict, scope_id: str) -> list:
             if value and zsync.creators_key(value) != zsync.creators_key(data.get("creators", [])):
                 data["creators"] = value
                 changed.append("creators")
+        elif name == "DOI" and zsync.norm_doi(data.get(name)) == zsync.norm_doi(value):
+            continue  # DOIs are case-insensitive; keep the existing spelling
         elif zsync.norm_text(data.get(name)) != zsync.norm_text(value):
             data[name] = value
             changed.append(name)
