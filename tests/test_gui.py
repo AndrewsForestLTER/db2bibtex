@@ -258,7 +258,7 @@ def test_run_export_missing_query_file_shows_friendly_error(app, tmp_path):
 
 def test_notebook_has_all_tabs(app):
     tab_texts = [app.notebook.tab(tab_id, "text") for tab_id in app.notebook.tabs()]
-    assert tab_texts == ["Export", "Compare", "Fix Authors", "Fix Item Types", "Sync"]
+    assert tab_texts == ["Export", "Compare", "Fix Authors", "Fix Item Types", "Sync", "EDI Datasets"]
 
 
 def test_browse_backup_sets_field(app, tmp_path):
@@ -830,3 +830,115 @@ def test_run_sync_live_respects_no(app):
         app.on_run_sync()
     mock_run.assert_not_called()
     assert app._sync_worker_thread is None
+
+
+# ---------------------------------------------------------------------------
+# EDI Datasets tab
+# ---------------------------------------------------------------------------
+
+def _set_valid_zotero_fields(app):
+    app.zotero_library_id_var.set("12345")
+    app.zotero_library_type_var.set("group")
+    app.zotero_api_key_var.set("secret-key")
+
+
+def _drain(q):
+    out = []
+    while not q.empty():
+        out.append(q.get_nowait())
+    return out
+
+
+def test_edi_defaults(app):
+    assert app.edi_scope_var.get() == gui_module.EDI_DEFAULT_SCOPE
+    assert app.edi_audit_path_var.get() == gui_module.EDI_DEFAULT_AUDIT_PATH
+    assert app.edi_live_var.get() is False
+
+
+def test_run_edi_missing_zotero_settings_shows_messagebox(app):
+    with patch.object(gui_module.messagebox, "showerror") as mock_err:
+        app.on_run_edi()
+    mock_err.assert_called_once()
+    assert "Zotero library ID" in mock_err.call_args[0][1]
+    assert app._edi_worker_thread is None
+
+
+def test_run_edi_needs_no_database_settings(app, tmp_path):
+    _set_valid_zotero_fields(app)  # server/database left empty on purpose
+    app.edi_audit_path_var.set(str(tmp_path / "edi.xlsx"))
+    fake_plan = MagicMock()
+    fake_plan.counts.return_value = {"create": 164}
+    with patch.object(gui_module, "run_edi", return_value=fake_plan) as mock_run, patch.object(
+        gui_module.messagebox, "askyesno"
+    ) as mock_ask, patch.object(gui_module.messagebox, "showerror") as mock_err:
+        app.on_run_edi()
+        app._edi_worker_thread.join(timeout=5)
+    mock_err.assert_not_called()
+    mock_ask.assert_not_called()  # dry run: no confirmation
+    cfg = mock_run.call_args[0][0]
+    assert cfg.dry_run is True
+    assert cfg.scope == gui_module.EDI_DEFAULT_SCOPE
+    assert cfg.audit_path == str(tmp_path / "edi.xlsx")
+    assert any(m.startswith("DONE:") for m in _drain(app._edi_log_queue))
+
+
+def test_run_edi_invalid_limit_shows_messagebox(app):
+    _set_valid_zotero_fields(app)
+    app.edi_limit_var.set("five")
+    with patch.object(gui_module.messagebox, "showerror") as mock_err:
+        app.on_run_edi()
+    mock_err.assert_called_once()
+    assert app._edi_worker_thread is None
+
+
+def test_run_edi_live_confirmation_names_library_and_respects_no(app):
+    _set_valid_zotero_fields(app)
+    app.edi_live_var.set(True)
+    app.edi_limit_var.set("5")
+    with patch.object(gui_module, "run_edi") as mock_run, patch.object(
+        gui_module.messagebox, "askyesno", return_value=False
+    ) as mock_ask:
+        app.on_run_edi()
+    mock_run.assert_not_called()
+    assert "group library 12345 (at most 5)" in mock_ask.call_args[0][1]
+    assert app._edi_worker_thread is None
+
+
+def test_run_edi_live_confirmed_passes_collection_and_limit(app, tmp_path):
+    _set_valid_zotero_fields(app)
+    app.edi_live_var.set(True)
+    app.edi_limit_var.set("5")
+    app.edi_collection_var.set("EDI Data Packages")
+    app.edi_audit_path_var.set(str(tmp_path / "edi.xlsx"))
+    fake_plan = MagicMock()
+    fake_plan.counts.return_value = {"created": 5}
+    with patch.object(gui_module, "run_edi", return_value=fake_plan) as mock_run, patch.object(
+        gui_module.messagebox, "askyesno", return_value=True
+    ):
+        app.on_run_edi()
+        app._edi_worker_thread.join(timeout=5)
+    cfg = mock_run.call_args[0][0]
+    assert (cfg.dry_run, cfg.limit, cfg.collection_name) == (False, 5, "EDI Data Packages")
+
+
+def test_run_edi_error_is_reported(app, tmp_path):
+    _set_valid_zotero_fields(app)
+    app.edi_audit_path_var.set(str(tmp_path / "edi.xlsx"))
+    with patch.object(gui_module, "run_edi", side_effect=RuntimeError("DataCite down")):
+        app.on_run_edi()
+        app._edi_worker_thread.join(timeout=5)
+    drained = _drain(app._edi_log_queue)
+    assert "ERROR: EDI harvest failed: DataCite down" in drained
+    assert drained[-1] == "__EDI_FINISHED__"
+
+
+def test_load_config_fills_edi_section(app, tmp_path):
+    ini = tmp_path / "c.ini"
+    ini.write_text(
+        "[Zotero]\nlibrary_id = 999\nlibrary_type = user\napi_key = k\n"
+        "[EDI]\nscope = knb-lter-xyz\ncollection_name = EDI Data Packages\n"
+    )
+    app.load_config_from_path(str(ini))
+    assert app.edi_scope_var.get() == "knb-lter-xyz"
+    assert app.edi_collection_var.get() == "EDI Data Packages"
+    assert app.zotero_library_id_var.get() == "999"

@@ -15,3 +15,10 @@ api_key = your_zotero_api_key_here
 
 [CrossRef]
 mailto = your_email@example.org
+
+[EDI]
+; edi2zotero: EDI scope to harvest
+scope = knb-lter-and
+; By default EDI Datasets go into the main library, alongside everything else.
+; Uncomment to also keep them all in one collection (created on the first live run):
+; collection_name = EDI Data Packages

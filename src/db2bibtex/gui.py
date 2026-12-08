@@ -32,6 +32,11 @@ from db2bibtex.zotero_sync import DEFAULT_QUERY_FILE as SYNC_DEFAULT_QUERY_FILE
 from db2bibtex.zotero_sync import Config as SyncConfig
 from db2bibtex.zotero_sync import ZoteroDepsMissingError as SyncZoteroDepsMissingError
 from db2bibtex.zotero_sync import run as run_sync
+from db2bibtex.edi_zotero import DEFAULT_AUDIT_PATH as EDI_DEFAULT_AUDIT_PATH
+from db2bibtex.edi_zotero import DEFAULT_SCOPE as EDI_DEFAULT_SCOPE
+from db2bibtex.edi_zotero import Config as EdiConfig
+from db2bibtex.edi_zotero import load_config as load_edi_config
+from db2bibtex.edi_zotero import run as run_edi
 
 ABOUT_TEXT = (
     "db2bibtex {version}\n\n"
@@ -65,6 +70,9 @@ class App(tk.Tk):
 
         self._sync_log_queue: "queue.Queue[str]" = queue.Queue()
         self._sync_worker_thread: threading.Thread | None = None
+
+        self._edi_log_queue: "queue.Queue[str]" = queue.Queue()
+        self._edi_worker_thread: threading.Thread | None = None
 
         self.server_var = tk.StringVar()
         self.database_var = tk.StringVar()
@@ -104,6 +112,12 @@ class App(tk.Tk):
         self.sync_live_var = tk.BooleanVar(value=False)
         self.sync_audit_path_var = tk.StringVar(value="zotero_sync_audit.xlsx")
 
+        self.edi_scope_var = tk.StringVar(value=EDI_DEFAULT_SCOPE)
+        self.edi_collection_var = tk.StringVar()
+        self.edi_limit_var = tk.StringVar()
+        self.edi_live_var = tk.BooleanVar(value=False)
+        self.edi_audit_path_var = tk.StringVar(value=EDI_DEFAULT_AUDIT_PATH)
+
         self._build_menu()
 
         self.notebook = ttk.Notebook(self)
@@ -136,6 +150,11 @@ class App(tk.Tk):
         self.sync_tab.rowconfigure(1, weight=1)
         self.notebook.add(self.sync_tab, text="Sync")
 
+        self.edi_tab = ttk.Frame(self.notebook)
+        self.edi_tab.columnconfigure(0, weight=1)
+        self.edi_tab.rowconfigure(1, weight=1)
+        self.notebook.add(self.edi_tab, text="EDI Datasets")
+
         self._build_export_form()
         self._build_export_log_pane()
         self._build_compare_form()
@@ -146,6 +165,8 @@ class App(tk.Tk):
         self._build_item_type_log_pane()
         self._build_sync_form()
         self._build_sync_log_pane()
+        self._build_edi_form()
+        self._build_edi_log_pane()
 
         self.on_trusted_toggle()
 
@@ -154,6 +175,7 @@ class App(tk.Tk):
         self.after(100, self._poll_fix_queue)
         self.after(100, self._poll_item_type_queue)
         self.after(100, self._poll_sync_queue)
+        self.after(100, self._poll_edi_queue)
 
     # ------------------------------------------------------------------
     # Construction
@@ -643,6 +665,73 @@ class App(tk.Tk):
         self.sync_log_text.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
+    def _build_edi_form(self) -> None:
+        """EDI Datasets reuses the Zotero connection fields from the Fix
+        Authors tab (same tk.Variables, filled by Load Config); it needs no
+        database connection."""
+        frame = ttk.Frame(self.edi_tab, padding=10)
+        frame.grid(row=0, column=0, sticky="nsew")
+
+        row = 0
+        ttk.Label(
+            frame,
+            text="Harvests the site's EDI data package DOIs (via DataCite) into Zotero as "
+            "Dataset items, one per package on its newest revision, and checks the harvest "
+            "against EDI's own package list. EDI wins for the fields it owns. Never deletes "
+            "anything. Uses the Zotero settings from the Fix Authors tab (File > Load Config "
+            "fills them).",
+            wraplength=460,
+            justify="left",
+        ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        row += 1
+
+        ttk.Label(frame, text="EDI scope").grid(row=row, column=0, sticky="w")
+        ttk.Entry(frame, textvariable=self.edi_scope_var, width=20).grid(row=row, column=1, sticky="w")
+        row += 1
+
+        ttk.Label(frame, text="Collection name (blank = main library only)").grid(row=row, column=0, sticky="w")
+        ttk.Entry(frame, textvariable=self.edi_collection_var, width=40).grid(row=row, column=1, sticky="ew")
+        row += 1
+
+        ttk.Label(frame, text="Write at most (optional)").grid(row=row, column=0, sticky="w")
+        ttk.Entry(frame, textvariable=self.edi_limit_var, width=8).grid(row=row, column=1, sticky="w")
+        row += 1
+
+        ttk.Label(frame, text="Audit output (.xlsx)").grid(row=row, column=0, sticky="w")
+        audit_frame = ttk.Frame(frame)
+        audit_frame.grid(row=row, column=1, sticky="ew")
+        ttk.Entry(audit_frame, textvariable=self.edi_audit_path_var, width=32).pack(
+            side="left", fill="x", expand=True
+        )
+        ttk.Button(audit_frame, text="Browse...", command=self.on_browse_edi_audit_path).pack(side="left")
+        row += 1
+
+        ttk.Checkbutton(
+            frame,
+            text="Apply changes live (default: dry-run, no writes to Zotero)",
+            variable=self.edi_live_var,
+        ).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        self.edi_run_button = ttk.Button(frame, text="Harvest EDI Datasets", command=self.on_run_edi)
+        self.edi_run_button.grid(row=row, column=0, columnspan=2, pady=(10, 0))
+        row += 1
+
+        self.edi_progress = ttk.Progressbar(frame, mode="indeterminate")
+        self.edi_progress.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+
+        frame.columnconfigure(1, weight=1)
+
+    def _build_edi_log_pane(self) -> None:
+        log_frame = ttk.Frame(self.edi_tab, padding=(10, 0, 10, 10))
+        log_frame.grid(row=1, column=0, sticky="nsew")
+
+        self.edi_log_text = tk.Text(log_frame, height=10, state="disabled", wrap="word")
+        scrollbar = ttk.Scrollbar(log_frame, command=self.edi_log_text.yview)
+        self.edi_log_text.configure(yscrollcommand=scrollbar.set)
+        self.edi_log_text.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
     # ------------------------------------------------------------------
     # Interactive logic -- Export tab
     # ------------------------------------------------------------------
@@ -715,6 +804,12 @@ class App(tk.Tk):
             self.zotero_api_key_var.set(zcfg["api_key"])
         if zcfg.get("crossref_mailto"):
             self.crossref_mailto_var.set(zcfg["crossref_mailto"])
+
+        ecfg = load_edi_config(path)
+        if ecfg.get("scope"):
+            self.edi_scope_var.set(ecfg["scope"])
+        if ecfg.get("collection_name"):
+            self.edi_collection_var.set(ecfg["collection_name"])
 
     def on_save_config(self) -> None:
         path = filedialog.asksaveasfilename(
@@ -1337,6 +1432,106 @@ class App(tk.Tk):
         self.sync_log_text.insert("end", msg + "\n")
         self.sync_log_text.see("end")
         self.sync_log_text.configure(state="disabled")
+
+    # ------------------------------------------------------------------
+    # Interactive logic -- EDI Datasets tab
+    # ------------------------------------------------------------------
+    def on_browse_edi_audit_path(self) -> None:
+        path = filedialog.asksaveasfilename(
+            defaultextension=".xlsx",
+            filetypes=[("Excel workbook", "*.xlsx"), ("All files", "*.*")],
+            initialfile=self.edi_audit_path_var.get(),
+        )
+        if path:
+            self.edi_audit_path_var.set(path)
+
+    def on_run_edi(self) -> None:
+        """Validate inputs and launch the EDI harvest on a background thread."""
+        library_id = self.zotero_library_id_var.get().strip()
+        library_type = self.zotero_library_type_var.get().strip()
+        required = [
+            ("Zotero library ID", library_id),
+            ("Library type", library_type),
+            ("Zotero API key", self.zotero_api_key_var.get().strip()),
+            ("EDI scope", self.edi_scope_var.get().strip()),
+        ]
+        missing = [name for name, value in required if not value]
+        if missing:
+            messagebox.showerror(
+                "Missing Settings",
+                f"Missing: {', '.join(missing)}.\n\nFill in the Zotero settings on the Fix "
+                "Authors tab, or use File > Load Config.",
+            )
+            return
+
+        limit_text = self.edi_limit_var.get().strip()
+        if limit_text and not limit_text.isdigit():
+            messagebox.showerror("Invalid Limit", "Write at most must be a whole number (or empty).")
+            return
+        limit = int(limit_text) if limit_text else None
+
+        if self._edi_worker_thread and self._edi_worker_thread.is_alive():
+            messagebox.showwarning("Harvest Running", "An EDI harvest is already in progress.")
+            return
+
+        live = self.edi_live_var.get()
+        if live and not messagebox.askyesno(
+            "Apply Live Changes?",
+            f"This will create and update Dataset items in Zotero {library_type} library "
+            f"{library_id}" + (f" (at most {limit})" if limit else "")
+            + ".\n\nReview a dry-run audit first. Continue?",
+        ):
+            return
+
+        cfg = EdiConfig(
+            library_id=library_id,
+            library_type=library_type,
+            api_key=self.zotero_api_key_var.get().strip(),
+            scope=self.edi_scope_var.get().strip(),
+            dry_run=not live,
+            audit_path=self.edi_audit_path_var.get().strip() or EDI_DEFAULT_AUDIT_PATH,
+            collection_name=self.edi_collection_var.get().strip() or None,
+            limit=limit,
+        )
+
+        self.edi_run_button.configure(state="disabled")
+        self.edi_progress.start(10)
+        self._edi_worker_thread = threading.Thread(
+            target=self._run_edi_worker, kwargs=dict(cfg=cfg), daemon=True
+        )
+        self._edi_worker_thread.start()
+
+    def _run_edi_worker(self, cfg: EdiConfig) -> None:
+        """Runs in a background thread: performs the harvest, logs via the queue."""
+        try:
+            plan = run_edi(cfg, progress_callback=self._edi_log_queue.put)
+            self._edi_log_queue.put(f"DONE: {plan.counts()} -- audit in {cfg.audit_path}")
+        except Exception as exc:  # noqa: BLE001 -- surfaced to the user, not swallowed
+            self._edi_log_queue.put(f"ERROR: EDI harvest failed: {exc}")
+        finally:
+            self._edi_log_queue.put("__EDI_FINISHED__")
+
+    def _poll_edi_queue(self) -> None:
+        """Drain the EDI log queue into its log pane; reschedules via after()."""
+        try:
+            while True:
+                msg = self._edi_log_queue.get_nowait()
+                if msg == "__EDI_FINISHED__":
+                    self.edi_run_button.configure(state="normal")
+                    self.edi_progress.stop()
+                    continue
+                self._append_edi_log(msg)
+                if msg.startswith("ERROR:"):
+                    messagebox.showerror("EDI Harvest Failed", msg[len("ERROR: "):])
+        except queue.Empty:
+            pass
+        self.after(100, self._poll_edi_queue)
+
+    def _append_edi_log(self, msg: str) -> None:
+        self.edi_log_text.configure(state="normal")
+        self.edi_log_text.insert("end", msg + "\n")
+        self.edi_log_text.see("end")
+        self.edi_log_text.configure(state="disabled")
 
 
 def main() -> None:
