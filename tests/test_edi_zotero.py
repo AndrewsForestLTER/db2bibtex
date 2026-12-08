@@ -213,6 +213,25 @@ def test_plan_reports_duplicates_and_not_on_edi():
 
 # --- collection -----------------------------------------------------------------
 
+def test_default_is_main_library_with_no_collection(monkeypatch, tmp_path):
+    zot = _zot([])
+    monkeypatch.setattr(zsync, "get_client", lambda cfg: zot)
+    plan = edi.run(_cfg(dry_run=False, audit_path=str(tmp_path / "a.xlsx")),
+                   progress_callback=lambda m: None, session=_session([_record(1, 1)]))
+    assert edi.Config("1", "group", "k").collection_name is None
+    zot.collections_top.assert_not_called()
+    zot.create_collections.assert_not_called()
+    assert zot.create_items.call_args.args[0][0]["collections"] == []
+    assert plan.collection_note == ""
+
+
+def test_example_config_leaves_collection_unset():
+    from pathlib import Path
+    example = Path(__file__).resolve().parents[1] / "db_config.ini.example"
+    cfg = edi.load_config(example)
+    assert cfg["scope"] == "knb-lter-and"
+    assert cfg["collection_name"] is None and cfg["collection_key"] is None
+
 def test_plan_adds_existing_tagged_item_to_collection_keeping_others():
     data = _plan([_record(1, 1)], {}).actions[0].data
     data.update({"key": "K1", "version": 1, "collections": ["OTHER"]})

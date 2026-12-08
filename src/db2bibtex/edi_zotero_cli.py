@@ -37,8 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--scope", help=f"EDI scope to harvest (default: [EDI] scope or {DEFAULT_SCOPE})")
     parser.add_argument(
         "--collection-name",
-        help="Keep every EDI Dataset in this top-level collection, created if missing "
-        "(default: [EDI] collection_name)",
+        help="Also keep every EDI Dataset in this top-level collection, created if missing "
+        "(default: [EDI] collection_name; if unset, items go into the main library only)",
     )
     parser.add_argument(
         "--collection",

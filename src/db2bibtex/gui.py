@@ -689,7 +689,7 @@ class App(tk.Tk):
         ttk.Entry(frame, textvariable=self.edi_scope_var, width=20).grid(row=row, column=1, sticky="w")
         row += 1
 
-        ttk.Label(frame, text="Collection name (optional, created if missing)").grid(row=row, column=0, sticky="w")
+        ttk.Label(frame, text="Collection name (blank = main library only)").grid(row=row, column=0, sticky="w")
         ttk.Entry(frame, textvariable=self.edi_collection_var, width=40).grid(row=row, column=1, sticky="ew")
         row += 1
 

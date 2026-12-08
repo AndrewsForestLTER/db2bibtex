@@ -281,10 +281,14 @@ items.
   to an LTERMETA publication (it has a "Source DB" note), it is reported as
   `ltermeta-conflict` and left alone. Fix the record in LTERMETA so the two
   tools don't overwrite each other.
-- **Collection:** with `collection_name` (or `--collection-name`), every
-  EDI Dataset is kept in that collection, including items created before
-  it existed. Items are only added to it, never removed from other
-  collections. `--collection KEY` does the same for an existing collection.
+- **Where items go:** by default, the main library, alongside the
+  publications, with no collection. Filter by item type Dataset or the
+  `edi:` tag to see them. Optionally, `collection_name` (or
+  `--collection-name`) also keeps every EDI Dataset in one collection,
+  including items created before it existed. A Zotero collection is only a
+  view, so the items stay in the main library either way. Items are only
+  added to it, never removed from other collections. `--collection KEY`
+  does the same for an existing collection.
 - **Never deletes.** Tagged items whose package has left DataCite are
   reported as `not-on-edi`.
 
@@ -292,10 +296,9 @@ It reads `[Zotero]` and the optional `[EDI]` section from `db_config.ini`:
 
 ```ini
 [EDI]
-; default scope; collection_name is optional: every EDI Dataset is kept in
-; this top-level collection, which is created on the first live run
 scope = knb-lter-and
-collection_name = EDI Data Packages
+; optional -- default is the main library with no collection:
+; collection_name = EDI Data Packages
 ```
 
 In the GUI, use the **EDI Datasets** tab (File > Load Config fills the
