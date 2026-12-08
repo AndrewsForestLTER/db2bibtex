@@ -17,6 +17,7 @@ api_key = your_zotero_api_key_here
 mailto = your_email@example.org
 
 [EDI]
-; edi2zotero: EDI scope to harvest, and an optional collection for new Dataset items
+; edi2zotero: EDI scope to harvest; optional collection that holds every EDI Dataset
+; (created on the first live run if missing)
 scope = knb-lter-and
-collection_key =
+collection_name = EDI Data Packages

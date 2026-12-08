@@ -36,8 +36,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--api-key", help="Zotero API key (overrides config)")
     parser.add_argument("--scope", help=f"EDI scope to harvest (default: [EDI] scope or {DEFAULT_SCOPE})")
     parser.add_argument(
+        "--collection-name",
+        help="Keep every EDI Dataset in this top-level collection, created if missing "
+        "(default: [EDI] collection_name)",
+    )
+    parser.add_argument(
         "--collection",
-        help="Collection key for newly created items (default: [EDI] collection_key; existing items keep theirs)",
+        help="Same, but by existing collection key (default: [EDI] collection_key; overrides a name)",
     )
     parser.add_argument("--limit", type=int, help="Write at most this many items -- for a cautious first live run")
     parser.add_argument("--live", action="store_true", help="Actually write to Zotero (default: dry run)")
@@ -86,7 +91,9 @@ def main(argv: "list | None" = None) -> int:
         scope=args.scope or file_cfg.get("scope") or DEFAULT_SCOPE,
         dry_run=not args.live,
         audit_path=args.audit_path,
-        collection_key=args.collection or file_cfg.get("collection_key"),
+        # A name given on the command line beats a key from the config file.
+        collection_key=args.collection or (None if args.collection_name else file_cfg.get("collection_key")),
+        collection_name=args.collection_name or file_cfg.get("collection_name"),
         limit=args.limit,
     )
 

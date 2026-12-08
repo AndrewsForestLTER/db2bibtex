@@ -211,6 +211,64 @@ def test_plan_reports_duplicates_and_not_on_edi():
     assert statuses == {"knb-lter-and.1.1": "duplicate", "knb-lter-and.99": "not-on-edi"}
 
 
+# --- collection -----------------------------------------------------------------
+
+def test_plan_adds_existing_tagged_item_to_collection_keeping_others():
+    data = _plan([_record(1, 1)], {}).actions[0].data
+    data.update({"key": "K1", "version": 1, "collections": ["OTHER"]})
+    (a,) = _plan([_record(1, 1)], {"K1": data}, collection_key="EDICOLL").actions
+    assert a.status == "update" and a.changes == ["collections"]
+    assert a.data["collections"] == ["OTHER", "EDICOLL"]
+    # already in it -> unchanged
+    data["collections"] = ["EDICOLL"]
+    assert [x.status for x in _plan([_record(1, 1)], {"K1": data}, collection_key="EDICOLL").actions] == ["unchanged"]
+
+
+def _zot_with_collections(names):
+    zot = MagicMock()
+    zot.collections_top.return_value = [{"key": f"C{i}", "data": {"name": n}} for i, n in enumerate(names)]
+    zot.everything.side_effect = lambda x: x
+    return zot
+
+
+def test_resolve_collection_by_name_key_or_new():
+    zot = _zot_with_collections(["Other", "EDI Data Packages"])
+    assert edi.resolve_collection(zot, _cfg(collection_name="EDI Data Packages")) == "C1"
+    assert edi.resolve_collection(zot, _cfg(collection_name="Missing")) == edi.NEW_COLLECTION
+    assert edi.resolve_collection(zot, _cfg(collection_key="KEY1", collection_name="Other")) == "KEY1"
+    assert edi.resolve_collection(zot, _cfg()) is None
+
+
+def test_resolve_collection_refuses_ambiguous_name():
+    zot = _zot_with_collections(["EDI", "EDI"])
+    with pytest.raises(RuntimeError, match="2 top-level collections"):
+        edi.resolve_collection(zot, _cfg(collection_name="EDI"))
+
+
+def test_run_dry_run_new_collection_is_not_created(monkeypatch, tmp_path):
+    zot = _zot([])
+    zot.collections_top.return_value = []
+    zot.everything.side_effect = lambda x: x
+    monkeypatch.setattr(zsync, "get_client", lambda cfg: zot)
+    plan = edi.run(_cfg(collection_name="EDI Data Packages", audit_path=str(tmp_path / "a.xlsx")),
+                   progress_callback=lambda m: None, session=_session([_record(1, 1)]))
+    zot.create_collections.assert_not_called()
+    assert "would be created" in plan.collection_note
+
+
+def test_run_live_creates_collection_and_files_items_in_it(monkeypatch, tmp_path):
+    zot = _zot([])
+    zot.collections_top.return_value = []
+    zot.everything.side_effect = lambda x: x
+    zot.create_collections.return_value = {"successful": {"0": {"key": "NEWKEY"}}}
+    monkeypatch.setattr(zsync, "get_client", lambda cfg: zot)
+    edi.run(_cfg(dry_run=False, collection_name="EDI Data Packages", audit_path=str(tmp_path / "a.xlsx")),
+            progress_callback=lambda m: None, session=_session([_record(1, 1), _record(2, 1)]))
+    zot.create_collections.assert_called_once_with([{"name": "EDI Data Packages"}])
+    written = zot.create_items.call_args.args[0]
+    assert [d["collections"] for d in written] == [["NEWKEY"], ["NEWKEY"]]
+
+
 # --- sync guard ---------------------------------------------------------------
 
 def test_db2bibtex_sync_never_adopts_edi_items():

@@ -908,7 +908,7 @@ def test_run_edi_live_confirmed_passes_collection_and_limit(app, tmp_path):
     _set_valid_zotero_fields(app)
     app.edi_live_var.set(True)
     app.edi_limit_var.set("5")
-    app.edi_collection_var.set("COLLKEY")
+    app.edi_collection_var.set("EDI Data Packages")
     app.edi_audit_path_var.set(str(tmp_path / "edi.xlsx"))
     fake_plan = MagicMock()
     fake_plan.counts.return_value = {"created": 5}
@@ -918,7 +918,7 @@ def test_run_edi_live_confirmed_passes_collection_and_limit(app, tmp_path):
         app.on_run_edi()
         app._edi_worker_thread.join(timeout=5)
     cfg = mock_run.call_args[0][0]
-    assert (cfg.dry_run, cfg.limit, cfg.collection_key) == (False, 5, "COLLKEY")
+    assert (cfg.dry_run, cfg.limit, cfg.collection_name) == (False, 5, "EDI Data Packages")
 
 
 def test_run_edi_error_is_reported(app, tmp_path):
@@ -936,9 +936,9 @@ def test_load_config_fills_edi_section(app, tmp_path):
     ini = tmp_path / "c.ini"
     ini.write_text(
         "[Zotero]\nlibrary_id = 999\nlibrary_type = user\napi_key = k\n"
-        "[EDI]\nscope = knb-lter-xyz\ncollection_key = ABCD1234\n"
+        "[EDI]\nscope = knb-lter-xyz\ncollection_name = EDI Data Packages\n"
     )
     app.load_config_from_path(str(ini))
     assert app.edi_scope_var.get() == "knb-lter-xyz"
-    assert app.edi_collection_var.get() == "ABCD1234"
+    assert app.edi_collection_var.get() == "EDI Data Packages"
     assert app.zotero_library_id_var.get() == "999"

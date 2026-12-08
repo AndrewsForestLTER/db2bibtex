@@ -689,7 +689,7 @@ class App(tk.Tk):
         ttk.Entry(frame, textvariable=self.edi_scope_var, width=20).grid(row=row, column=1, sticky="w")
         row += 1
 
-        ttk.Label(frame, text="Collection for new items (optional)").grid(row=row, column=0, sticky="w")
+        ttk.Label(frame, text="Collection name (optional, created if missing)").grid(row=row, column=0, sticky="w")
         ttk.Entry(frame, textvariable=self.edi_collection_var, width=40).grid(row=row, column=1, sticky="ew")
         row += 1
 
@@ -808,8 +808,8 @@ class App(tk.Tk):
         ecfg = load_edi_config(path)
         if ecfg.get("scope"):
             self.edi_scope_var.set(ecfg["scope"])
-        if ecfg.get("collection_key"):
-            self.edi_collection_var.set(ecfg["collection_key"])
+        if ecfg.get("collection_name"):
+            self.edi_collection_var.set(ecfg["collection_name"])
 
     def on_save_config(self) -> None:
         path = filedialog.asksaveasfilename(
@@ -1490,7 +1490,7 @@ class App(tk.Tk):
             scope=self.edi_scope_var.get().strip(),
             dry_run=not live,
             audit_path=self.edi_audit_path_var.get().strip() or EDI_DEFAULT_AUDIT_PATH,
-            collection_key=self.edi_collection_var.get().strip() or None,
+            collection_name=self.edi_collection_var.get().strip() or None,
             limit=limit,
         )
 

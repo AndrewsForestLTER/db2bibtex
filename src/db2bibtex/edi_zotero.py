@@ -22,7 +22,7 @@ adding a second one.
 What one run does, per package:
 
 - ``create``     -- no Zotero item yet: a Dataset item is created with the
-                    tag (and put in ``collection_key`` when one is set).
+                    tag.
 - ``update``     -- the tagged item differs from EDI: EDI wins for the
                     fields it owns (see EDI-owned fields below); an item that
                     isn't a Dataset yet is converted to one.
@@ -46,6 +46,13 @@ with revision), versionNumber (revision), repository (publisher), type,
 abstract, language and rights. A field is only written when EDI has a value
 for it, so an empty DataCite field never blanks something filled in by hand.
 Tags, collections, notes and attachments people add are kept.
+
+EDI collection: when ``collection_name`` (or ``collection_key``) is set,
+every package's item is kept in that collection -- new, updated, adopted and
+unchanged items alike -- so the collection holds exactly the EDI Datasets.
+A named collection that doesn't exist yet is created (top level) on the
+first live run. Items are only ever added to it; other collection
+memberships are left alone.
 
 Nothing is written unless ``dry_run`` is False. Writes reuse
 db2bibtex.zotero_sync's batched create_items() wrapper, and every update
@@ -99,7 +106,8 @@ class Config:
     scope: str = DEFAULT_SCOPE
     dry_run: bool = True
     audit_path: str = DEFAULT_AUDIT_PATH
-    collection_key: Optional[str] = None  # new items are added to this collection
+    collection_key: Optional[str] = None  # every EDI item is kept in this collection
+    collection_name: Optional[str] = None  # ...or in this top-level collection, created if missing
     limit: Optional[int] = None  # cap on items written (creates + updates + adopts)
 
 
@@ -152,6 +160,7 @@ class Plan:
     skipped_records: list = field(default_factory=list)  # (doi, reason)
     revisions_seen: int = 0
     edi_package_count: Optional[int] = None  # EDI portal's count; None = check unavailable
+    collection_note: str = ""  # which collection EDI items are kept in, for the audit
 
     def counts(self) -> dict:
         """Number of actions per status."""
@@ -169,7 +178,7 @@ def load_config(config_path: "str | Path") -> dict:
 
     Returns:
         A dict with keys library_id, library_type, api_key, scope,
-        collection_key (missing settings are None).
+        collection_key, collection_name (missing settings are None).
 
     Raises:
         FileNotFoundError: The file could not be read.
@@ -185,7 +194,47 @@ def load_config(config_path: "str | Path") -> dict:
         "api_key": zsec.get("api_key"),
         "scope": esec.get("scope") or None,
         "collection_key": esec.get("collection_key") or None,
+        "collection_name": esec.get("collection_name") or None,
     }
+
+
+# Placeholder collection key in a dry-run / pre-create plan for a named
+# collection that doesn't exist yet; apply_plan() swaps in the real key.
+NEW_COLLECTION = "__NEW_EDI_COLLECTION__"
+
+
+def resolve_collection(zot, cfg: Config) -> Optional[str]:
+    """The collection key every EDI item should be in, or None.
+
+    Returns cfg.collection_key as is; otherwise looks cfg.collection_name up
+    among the library's top-level collections and returns its key, or
+    NEW_COLLECTION when it doesn't exist yet.
+
+    Raises:
+        RuntimeError: Several top-level collections have that name.
+    """
+    if cfg.collection_key:
+        return cfg.collection_key
+    if not cfg.collection_name:
+        return None
+    wanted = cfg.collection_name.strip()
+    matches = [
+        c["key"] for c in zot.everything(zot.collections_top())
+        if (c.get("data") or {}).get("name", "").strip() == wanted
+    ]
+    if len(matches) > 1:
+        raise RuntimeError(
+            f"{len(matches)} top-level collections are named '{wanted}' ({', '.join(matches)}) -- "
+            "rename one, or pass its key with --collection"
+        )
+    return matches[0] if matches else NEW_COLLECTION
+
+
+def _ensure_collection(data: dict, key: Optional[str], changes: list) -> None:
+    """Add key to an item's collections if it isn't there yet."""
+    if key and key not in data.get("collections", []):
+        data.setdefault("collections", []).append(key)
+        changes.append("collections")
 
 
 def scope_tag(scope_id: str) -> str:
@@ -470,7 +519,9 @@ def _url_scope_ids(data: dict, scope: str) -> set:
     return out
 
 
-def build_plan(lib: "zsync.Library", packages: dict, template: dict, cfg: Config) -> Plan:
+def build_plan(
+    lib: "zsync.Library", packages: dict, template: dict, cfg: Config, collection: Optional[str] = None
+) -> Plan:
     """Decide what to do for every package and every tagged Zotero item.
 
     Args:
@@ -478,7 +529,9 @@ def build_plan(lib: "zsync.Library", packages: dict, template: dict, cfg: Config
         packages: group_packages() result.
         template: zot.item_template("dataset").
         cfg: Run settings.
+        collection: resolve_collection() result (defaults to cfg.collection_key).
     """
+    collection = collection or cfg.collection_key
     plan = Plan()
     tagged: dict = {}  # scope_id -> [key]
     by_doi: dict = {}  # doi -> [untagged key]
@@ -511,6 +564,7 @@ def build_plan(lib: "zsync.Library", packages: dict, template: dict, cfg: Config
             if converted:
                 data = zsync.convert_type(data, copy.deepcopy(template))
             changes = apply_dataset_fields(data, wanted, sid)
+            _ensure_collection(data, collection, changes)
             if converted:
                 changes.insert(0, f"itemType ({current.get('itemType')} -> {ITEM_TYPE})")
             status = "update" if changes else "unchanged"
@@ -536,6 +590,7 @@ def build_plan(lib: "zsync.Library", packages: dict, template: dict, cfg: Config
             current = lib.parents[key]
             data = zsync.convert_type(copy.deepcopy(current), copy.deepcopy(template))
             changes = apply_dataset_fields(data, wanted, sid)
+            _ensure_collection(data, collection, changes)
             if current.get("itemType") != ITEM_TYPE:
                 changes.insert(0, f"itemType ({current.get('itemType')} -> {ITEM_TYPE})")
             plan.actions.append(Action("adopt", item_key=key, changes=changes, data=data, **base))
@@ -543,8 +598,7 @@ def build_plan(lib: "zsync.Library", packages: dict, template: dict, cfg: Config
 
         data = copy.deepcopy(template)
         changes = apply_dataset_fields(data, wanted, sid)
-        if cfg.collection_key:
-            data["collections"] = [cfg.collection_key]
+        _ensure_collection(data, collection, changes)
         plan.actions.append(Action("create", changes=changes, data=data, **base))
 
     for sid, keys in sorted(tagged.items()):
@@ -570,6 +624,11 @@ def apply_plan(zot, plan: Plan, cfg: Config, progress: Callable[[str], None]) ->
             a.detail = (a.detail + "; " if a.detail else "") + f"not written (--limit {cfg.limit})"
         todo = todo[: cfg.limit]
     done = {"create": "created", "update": "updated", "adopt": "adopted"}
+    if any(NEW_COLLECTION in (a.data or {}).get("collections", []) for a in todo):
+        key = create_collection(zot, cfg.collection_name or "", progress)
+        for a in todo:
+            cols = a.data.get("collections", [])
+            a.data["collections"] = [key if c == NEW_COLLECTION else c for c in cols]
     progress(f"Writing {len(todo)} item(s) to Zotero...")
     for a, (ok, info) in zip(todo, zsync._post(zot, [a.data for a in todo])):
         if ok:
@@ -578,6 +637,21 @@ def apply_plan(zot, plan: Plan, cfg: Config, progress: Callable[[str], None]) ->
         else:
             a.detail = (a.detail + "; " if a.detail else "") + info
             a.status = "error"
+
+
+def create_collection(zot, name: str, progress: Callable[[str], None]) -> str:
+    """Create a top-level collection and return its key.
+
+    Raises:
+        RuntimeError: The API did not report the collection as created.
+    """
+    resp = zot.create_collections([{"name": name}])
+    created = (resp or {}).get("successful", {}).get("0")
+    if not created:
+        raise RuntimeError(f"could not create collection '{name}': {(resp or {}).get('failed')}")
+    key = created.get("key") or (created.get("data") or {}).get("key")
+    progress(f"Created collection '{name}' ({key})")
+    return key
 
 
 STATUS_ORDER = [
@@ -608,6 +682,7 @@ def write_audit_xlsx(plan: Plan, path: str, cfg: Config) -> None:
         ["packages (newest revision each)", sum(1 for a in plan.actions if a.status not in NOT_A_PACKAGE_ROW)],
         ["packages listed on the EDI portal",
          "check unavailable" if plan.edi_package_count is None else plan.edi_package_count],
+        ["collection", plan.collection_note or "(none)"],
     ]
     summary += [[k, v] for k, v in sorted(plan.counts().items())]
     zsync._sheet(wb, "summary", ["item", "value"], summary, [40, 40])
@@ -637,9 +712,20 @@ def run(cfg: Config, progress_callback: Callable[[str], None] = print, session=N
     if edi_ids is not None:
         progress_callback(f"EDI portal lists {len(edi_ids)} packages; {len(missing)} not found in DataCite")
 
+    collection = resolve_collection(zot, cfg)
+    if collection == NEW_COLLECTION:
+        note = f"'{cfg.collection_name}' (new -- " + ("would be created)" if cfg.dry_run else "created)")
+    elif collection:
+        note = f"'{cfg.collection_name}' ({collection})" if cfg.collection_name else collection
+    else:
+        note = ""
+    if note:
+        progress_callback(f"Collection: {note}")
+
     progress_callback("Scanning the Zotero library...")
     lib = zsync.scan_library(zot, progress_callback)
-    plan = build_plan(lib, packages, zot.item_template(ITEM_TYPE), cfg)
+    plan = build_plan(lib, packages, zot.item_template(ITEM_TYPE), cfg, collection)
+    plan.collection_note = note
     plan.skipped_records = skipped
     plan.revisions_seen = len(records)
     plan.edi_package_count = len(edi_ids) if edi_ids is not None else None
