@@ -54,6 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: "list | None" = None) -> int:
     """CLI entry point. Returns a process exit code."""
     args = build_parser().parse_args(argv)
+    print(
+        "note: edi2zotero has moved to https://github.com/AndrewsForestLTER/edi2zotero "
+        "and will be removed from db2bibtex in v1.5.0.",
+        file=sys.stderr,
+    )
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
