@@ -2,9 +2,9 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "db2bibtex: export HJA/LTER publications from SQL Server to BibTeX or RIS for Zotero"
 type: software
-version: 1.4.0
+version: 1.5.0
 date-released: "2026-12-17"
-license: MIT
+license: CC0-1.0
 repository-code: "https://github.com/AndrewsForestLTER/db2bibtex"
 authors:
   - family-names: Kennedy
@@ -40,10 +40,10 @@ abstract: >
   tools to sync the Zotero library directly with the database, repair
   truncated author lists, and fix Newspaper/Magazine Articles
   misclassified as Journal Articles (a limitation of BibTeX's single
-  @article entry type that RIS's distinct JOUR/MGZN/NEWS types avoid),
-  plus edi2zotero, which harvests a site's Environmental Data Initiative
-  (EDI) data package DOIs via DataCite into Zotero as Dataset items.
-  Table and column names are configured via a user-supplied query file
+  @article entry type that RIS's distinct JOUR/MGZN/NEWS types avoid).
+  edi2zotero, which keeps EDI data packages in Zotero, was part of
+  db2bibtex in v1.4.0 and is now a separate project
+  (doi:10.5281/zenodo.25342964). Table and column names are configured via a user-supplied query file
   (query.sql), not hardcoded, so the tool can be adapted to other
   institutions' schemas. This material is based upon work supported by
   the H.J. Andrews Experimental Forest and Long Term Ecological Research
@@ -56,6 +56,3 @@ keywords:
   - bibliography
   - LTER
   - data management
-  - EDI
-  - DataCite
-  - datasets

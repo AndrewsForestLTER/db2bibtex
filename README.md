@@ -255,90 +255,26 @@ db2bibtex-sync --config db_config.ini --live
 `--collection KEY` puts newly created items in a collection. Run
 `db2bibtex-sync --help` for every flag.
 
-Items tagged `edi:...` belong to `edi2zotero` (next section). Sync reports
-them as Zotero-only and never adopts them, even when a database record has
-the same DOI or title.
+Items tagged `edi:...` belong to [edi2zotero](#edi-data-packages-edi2zotero).
+Sync reports them as Zotero-only and never adopts them, even when a
+database record has the same DOI or title.
 
-## Harvesting EDI data package citations (edi2zotero)
+## EDI data packages (edi2zotero)
 
-> **edi2zotero has moved to its own repository:**
-> <https://github.com/AndrewsForestLTER/edi2zotero>. The standalone version
-> works for any EDI scope and has its own DOI
-> ([10.5281/zenodo.25342964](https://doi.org/10.5281/zenodo.25342964)). The copy below (the
-> `edi2zotero` command and the GUI's **EDI Datasets** tab) still works in
-> db2bibtex 1.4.x but gets no new features, and will be removed in v1.5.0.
-> To keep db2bibtex-sync from touching the publications, set
-> `protect_note_prefix = Source DB` in the standalone tool's config.
+`edi2zotero`, which keeps a site's Environmental Data Initiative (EDI) data
+packages in Zotero as Dataset items, is now its own project:
+<https://github.com/AndrewsForestLTER/edi2zotero>
+([10.5281/zenodo.25342964](https://doi.org/10.5281/zenodo.25342964)). It
+was part of db2bibtex in v1.4.0 and was removed in v1.5.0, along with the
+GUI's **EDI Datasets** tab and the `[EDI]` section of `db_config.ini`.
 
-`edi2zotero` keeps one Zotero **Dataset** item per Andrews data package
-published on the Environmental Data Initiative (EDI), always on the
-package's newest revision, so library users can filter by item type. It is
-separate from the LTERMETA publications, and EDI is authoritative for these
-items.
-
-- **Source:** DataCite, not EDI's PASTA API (PASTA refuses anonymous calls).
-  EDI registers every revision's DOI there under prefix `10.6073`. Each
-  revision has its own DOI, so the newest revision per package is kept.
-  Records are found by landing-page URL (`url:"knb-lter-and"`) plus the
-  identifier field: some registrations from 2015-2021 have an empty
-  identifier list, and an identifier-only search missed 3 of 164 packages.
-- **Completeness check:** every run compares the harvest with EDI's public
-  package list (`portal.edirepository.org/nis/identifierbrowse?scope=...`).
-  A package EDI lists but DataCite lacks shows in the audit as
-  `missing-from-datacite`. If the portal page can't be read, the run goes
-  ahead and the audit summary says the check was unavailable.
-- **Tracking:** each item carries an `edi:<scope>.<id>` tag, e.g.
-  `edi:knb-lter-and.12197` (no revision). A new revision updates the same
-  item's DOI, version, year and URL.
-- **EDI wins** for title, authors, date, DOI, URL, identifier (package ID
-  with revision), version, repository, type, abstract, language and rights,
-  when EDI has a value. Tags, collections, notes and attachments people add
-  are kept.
-- **Existing items:** an untagged item that already has the DOI of any of
-  the package's revisions, or its EDI landing-page URL, is converted to a
-  Dataset and adopted instead of being duplicated. If that item is linked
-  to an LTERMETA publication (it has a "Source DB" note), it is reported as
-  `ltermeta-conflict` and left alone. Fix the record in LTERMETA so the two
-  tools don't overwrite each other.
-- **Where items go:** by default, the main library, alongside the
-  publications, with no collection. Filter by item type Dataset or the
-  `edi:` tag to see them. Optionally, `collection_name` (or
-  `--collection-name`) also keeps every EDI Dataset in one collection,
-  including items created before it existed. A Zotero collection is only a
-  view, so the items stay in the main library either way. Items are only
-  added to it, never removed from other collections. `--collection KEY`
-  does the same for an existing collection.
-- **Never deletes.** Tagged items whose package has left DataCite are
-  reported as `not-on-edi`.
-
-It reads `[Zotero]` and the optional `[EDI]` section from `db_config.ini`:
+To run it on the same library as `db2bibtex-sync`, set this in its config,
+so it never touches the publications sync manages:
 
 ```ini
 [EDI]
 scope = knb-lter-and
-; optional -- default is the main library with no collection:
-; collection_name = EDI Data Packages
-```
-
-In the GUI, use the **EDI Datasets** tab (File > Load Config fills the
-Zotero settings, scope and collection name). It needs no database connection.
-Before a live run, the confirmation dialog names the Zotero library it will
-write to.
-
-```bash
-edi2zotero --config db_config.ini                  # dry run; review edi_zotero_audit.xlsx
-edi2zotero --config db_config.ini --live --limit 5 # optional cautious first write
-edi2zotero --config db_config.ini --live
-```
-
-### Scheduled runs
-
-`scripts/run_edi2zotero.sh` runs it live, writes a dated audit workbook and
-log to `logs/`, and keeps 26 weeks of them. Example crontab line (Mondays
-04:15):
-
-```cron
-15 4 * * 1 /home/USER/Projects/db2bibtex/scripts/run_edi2zotero.sh
+protect_note_prefix = Source DB
 ```
 
 ## Comparing against your Zotero library
@@ -505,6 +441,14 @@ pytest
 The test suite passes even when `pyodbc` is installed but its `import` fails
 at runtime (e.g. a CI runner missing the unixODBC system library) — database
 connection code is only exercised through mocks.
+
+## License
+
+[CC0 1.0 Universal](LICENSE): dedicated to the public domain. You can copy,
+change and use it for any purpose, without asking. Citing it is still
+appreciated (see [CITATION.cff](CITATION.cff)).
+
+Versions up to and including 1.4.0 were released under the MIT License.
 
 ---
 

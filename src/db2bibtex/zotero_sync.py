@@ -188,8 +188,9 @@ PUBLISHER_FIELDS = ("publisher", "institution", "university", "company", "label"
 EDITOR_TYPES = {"book", "bookSection", "conferencePaper"}
 
 PUB_NUMBER_TAG = "pub_number:{}"
-# Tag prefix edi2zotero puts on the Dataset items it manages
-# (db2bibtex.edi_zotero.EDI_TAG_PREFIX); sync never adopts those.
+# Tag prefix the standalone edi2zotero tool
+# (https://github.com/AndrewsForestLTER/edi2zotero) puts on the Dataset
+# items it manages; sync never adopts those.
 EDI_TAG_PREFIX = "edi:"
 
 
