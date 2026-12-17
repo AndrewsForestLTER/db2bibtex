@@ -36,6 +36,8 @@ TEMPLATE_FIELDS = {
     "blogPost": ["title", "abstractNote", "blogTitle", "date", "url", "extra"],
     "webpage": ["title", "abstractNote", "websiteTitle", "publisher", "place", "date", "url", "extra"],
     "map": ["title", "abstractNote", "seriesTitle", "publisher", "place", "date", "url", "extra"],
+    "dataset": ["title", "abstractNote", "identifier", "versionNumber", "repository", "date", "DOI",
+                "url", "extra"],
 }
 
 
@@ -399,6 +401,16 @@ def test_plan_unmatched_zotero_item_is_kept():
     plan = _plan([_parent("ZZZZ9", title="Brand new 2026 paper", date="2026")], [_row("1")])
     assert plan.zotero_only[0].reason.startswith("no matching database record")
     assert _by_pid(plan)["1"].status == "create"
+
+
+def test_plan_never_adopts_edi2zotero_items():
+    # Same DOI and title as the database record, but tagged by the
+    # standalone edi2zotero tool: reported as Zotero-only, never adopted.
+    item = _parent("EEEE1", "dataset", title="Title 1", date="2020", DOI="10.1000/1",
+                   tags=[{"tag": "edi:knb-lter-and.1"}])
+    plan = _plan([item], [_row("1")])
+    assert _by_pid(plan)["1"].status == "create"
+    assert "edi2zotero" in plan.zotero_only[0].reason
 
 
 def test_plan_ambiguous_match_is_not_adopted():
