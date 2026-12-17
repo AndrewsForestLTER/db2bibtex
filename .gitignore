@@ -14,3 +14,4 @@ SCHEMA_NOTES.md
 *.bib
 *.ris
 *_audit*.xlsx
+logs/
