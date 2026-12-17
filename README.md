@@ -209,6 +209,16 @@ One run:
    example, entries added by hand) are listed on the audit's `zotero_only`
    sheet and left alone.
 
+   **Audiovisual Material** records get their item type from `type_of_work`:
+   podcast → Podcast, interview or oral history → Interview, video, YouTube
+   or DVD → Video Recording, audio or album → Audio Recording, photograph(s),
+   photography or art work → Artwork, blog → Blog Post, web or online
+   article → Web Page. A blank or other value stays Film.
+
+   Authors are written with the item type's main role (director on a Film,
+   artist on Artwork, cartographer on a Map, and so on), the role Zotero
+   itself would store them under.
+
 4. Writes an audit workbook with four sheets: `actions`, `zotero_only`,
    `db_duplicates` (database records sharing a DOI or title + year, which
    Zotero would flag as duplicates; fix them in the source database) and
