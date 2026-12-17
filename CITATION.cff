@@ -3,7 +3,7 @@ message: "If you use this software, please cite it as below."
 title: "db2bibtex: export HJA/LTER publications from SQL Server to BibTeX or RIS for Zotero"
 type: software
 version: 1.4.0
-date-released: "2026-10-25"
+date-released: "2026-12-17"
 license: MIT
 repository-code: "https://github.com/AndrewsForestLTER/db2bibtex"
 authors:
