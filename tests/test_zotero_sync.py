@@ -26,6 +26,16 @@ TEMPLATE_FIELDS = {
                "url", "extra"],
     "thesis": ["title", "abstractNote", "thesisType", "university", "place", "date", "url", "extra"],
     "document": ["title", "abstractNote", "publisher", "date", "url", "extra"],
+    "film": ["title", "abstractNote", "distributor", "place", "date", "runningTime", "url", "extra"],
+    "podcast": ["title", "abstractNote", "seriesTitle", "episodeNumber", "publisher", "place",
+                "date", "url", "extra"],
+    "videoRecording": ["title", "abstractNote", "seriesTitle", "studio", "place", "date", "url", "extra"],
+    "audioRecording": ["title", "abstractNote", "seriesTitle", "label", "place", "date", "url", "extra"],
+    "interview": ["title", "abstractNote", "publisher", "place", "date", "url", "extra"],
+    "artwork": ["title", "abstractNote", "artworkMedium", "date", "url", "extra"],
+    "blogPost": ["title", "abstractNote", "blogTitle", "date", "url", "extra"],
+    "webpage": ["title", "abstractNote", "websiteTitle", "publisher", "place", "date", "url", "extra"],
+    "map": ["title", "abstractNote", "seriesTitle", "publisher", "place", "date", "url", "extra"],
 }
 
 
@@ -147,6 +157,72 @@ def test_guess_zotero_type(reference_type, expected):
     assert sync.guess_zotero_type(reference_type, None) == expected
 
 
+# Every type_of_work value on a published "Audiovisual Material" record in
+# LTERMETA as of 2026-12-17, as stored (case and trailing spaces kept).
+@pytest.mark.parametrize(
+    "type_of_work,expected",
+    [
+        ("podcast", "podcast"),
+        ("Interview", "interview"),
+        ("interview", "interview"),
+        ("Radio interview", "interview"),
+        ("Oral History Collection", "interview"),
+        ("Video", "videoRecording"),
+        ("YouTube video", "videoRecording"),
+        ("DVD and online", "videoRecording"),
+        ("audio ", "audioRecording"),
+        ("audio recording", "audioRecording"),
+        ("Digital Album", "audioRecording"),
+        ("Photography", "artwork"),
+        ("photographs", "artwork"),
+        ("art work", "artwork"),
+        ("Blog", "blogPost"),
+        ("online article", "webpage"),
+        ("web", "webpage"),
+        ("", "film"),
+        (None, "film"),
+        ("Something new", "film"),
+    ],
+)
+def test_guess_zotero_type_audiovisual_uses_type_of_work(type_of_work, expected):
+    ref = "Audiovisual Material                              "
+    assert sync.guess_zotero_type(ref, "Audiovisual Material", type_of_work) == expected
+
+
+def test_guess_zotero_type_ignores_type_of_work_outside_audiovisual():
+    assert sync.guess_zotero_type("Thesis", None, "podcast") == "thesis"
+    assert sync.guess_zotero_type("Journal Article", None, "Video") == "journalArticle"
+
+
+def test_primary_creator_type():
+    assert sync.primary_creator_type("film") == "director"
+    assert sync.primary_creator_type("videoRecording") == "creator"
+    assert sync.primary_creator_type("podcast") == "podcaster"
+    assert sync.primary_creator_type("journalArticle") == "author"
+    assert sync.primary_creator_type("blogPost") == "author"
+
+
+def test_retype_creators_keeps_other_roles():
+    creators = [
+        {"creatorType": "director", "lastName": "Doe", "firstName": "John"},
+        {"creatorType": "author", "lastName": "Doe", "firstName": "Jane"},
+        {"creatorType": "contributor", "name": "OSU"},
+    ]
+    out = sync.retype_creators(creators, "podcast", "film")
+    assert [c["creatorType"] for c in out] == ["podcaster", "podcaster", "contributor"]
+    assert creators[0]["creatorType"] == "director"  # input unchanged
+
+
+def test_db_fields_uses_primary_creator_role():
+    row = _row("1", reference_type="Audiovisual Material", type_of_work=None)
+    assert {c["creatorType"] for c in sync.db_fields(row, _template("film"))["creators"]} == {"director"}
+    pod = sync.db_fields(_row("1", secondary_title="In the Woods podcast"), _template("podcast"))
+    assert {c["creatorType"] for c in pod["creators"]} == {"podcaster"}
+    assert pod["seriesTitle"] == "In the Woods podcast"
+    blog = sync.db_fields(_row("1", secondary_title="The Picture Show"), _template("blogPost"))
+    assert blog["blogTitle"] == "The Picture Show"
+
+
 def test_creator_from_author_two_field_and_single_field():
     assert sync.creator_from_author("Doe, John") == {"creatorType": "author", "lastName": "Doe", "firstName": "John"}
     assert sync.creator_from_author("USDA Forest Service") == {"creatorType": "author", "name": "USDA Forest Service"}
@@ -231,6 +307,54 @@ def test_plan_create_update_unchanged():
     assert acts["2"].data["volume"] == "10" and acts["2"].data["version"] == 5
     assert acts["3"].status == "create" and acts["3"].data["itemType"] == "journalArticle"
     assert "publication_id 3" in acts["3"].note_text
+
+
+def _av_row(pid, type_of_work):
+    return _row(pid, reference_type="Audiovisual Material", pub_type="Audiovisual Material",
+                type_of_work=type_of_work, secondary_title=None, volume=None, issue=None,
+                pages=None, doi=None)
+
+
+def _av_parent(key, pid, item_type, role):
+    """A Zotero item as Zotero stores _av_row(pid) on item_type."""
+    return _parent(
+        key, item_type, title=f"Title {pid}", date="2020",
+        creators=[
+            {"creatorType": role, "lastName": "Doe", "firstName": "John"},
+            {"creatorType": role, "lastName": "Doe", "firstName": "Jane"},
+        ],
+        tags=[{"tag": f"pub_number:{100 + int(pid)}"}],
+    )
+
+
+def test_plan_film_stored_with_directors_is_unchanged():
+    # Before the fix the sync wrote "author", Zotero stored "director", and
+    # every run planned the same creators update again.
+    items = [_av_parent("AAAA1", "1", "film", "director"), _note("AAAA1", "1")]
+    act = _by_pid(_plan(items, [_av_row("1", None)]))["1"]
+    assert act.status == "unchanged", act.changes
+
+
+def test_plan_film_becomes_podcast_with_podcasters():
+    items = [_av_parent("AAAA1", "1", "film", "director"), _note("AAAA1", "1")]
+    act = _by_pid(_plan(items, [_av_row("1", "podcast")]))["1"]
+    assert act.status == "update"
+    assert act.changes[0] == "itemType"
+    assert act.old_item_type == "film" and act.new_item_type == "podcast"
+    assert act.data["itemType"] == "podcast"
+    assert {c["creatorType"] for c in act.data["creators"]} == {"podcaster"}
+
+
+def test_plan_converted_item_is_unchanged_on_the_next_run():
+    items = [_av_parent("AAAA1", "1", "videoRecording", "creator"), _note("AAAA1", "1")]
+    act = _by_pid(_plan(items, [_av_row("1", "Video")]))["1"]
+    assert act.status == "unchanged", act.changes
+
+
+def test_plan_create_uses_primary_role():
+    act = _by_pid(_plan([], [_av_row("1", "Photography")]))["1"]
+    assert act.status == "create" and act.data["itemType"] == "artwork"
+    assert {c["creatorType"] for c in act.data["creators"]} == {"artist"}
 
 
 def test_plan_converts_item_type_and_keeps_collections():

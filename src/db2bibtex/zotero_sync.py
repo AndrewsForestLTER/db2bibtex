@@ -126,6 +126,48 @@ ZOTERO_TYPE_MAP = {
     "computer program": "computerProgram",
     "map": "map",
 }
+# "Audiovisual Material" covers podcasts, photographs, interviews, videos,
+# audio, art and blogs. Within it, type_of_work picks the Zotero type (same
+# word-boundary, first-hit-wins match). A blank or unmatched type_of_work
+# stays a film.
+AUDIOVISUAL_WORK_MAP = {
+    "podcast": "podcast",
+    "oral history": "interview",
+    "interview": "interview",
+    "video": "videoRecording",
+    "youtube": "videoRecording",
+    "dvd": "videoRecording",
+    "audio": "audioRecording",
+    "album": "audioRecording",
+    "photograph": "artwork",
+    "photographs": "artwork",
+    "photography": "artwork",
+    "art work": "artwork",
+    "artwork": "artwork",
+    "blog": "blogPost",
+    "online article": "webpage",
+    "web": "webpage",
+}
+# Primary creator role of every item type whose primary role is not
+# "author" (Zotero schema, https://api.zotero.org/schema). Zotero stores an
+# "author" on these types under the primary role, so the sync writes that
+# role itself; otherwise the next run sees a change that never sticks.
+PRIMARY_CREATOR_TYPE = {
+    "artwork": "artist",
+    "audioRecording": "performer",
+    "bill": "sponsor",
+    "computerProgram": "programmer",
+    "film": "director",
+    "hearing": "contributor",
+    "interview": "interviewee",
+    "map": "cartographer",
+    "patent": "inventor",
+    "podcast": "podcaster",
+    "presentation": "presenter",
+    "radioBroadcast": "creator",
+    "tvBroadcast": "director",
+    "videoRecording": "creator",
+}
 # What BibTeX's @misc imports as -- unrecognized reference types keep the
 # type they already had under the BibTeX workflow instead of churning.
 DEFAULT_ZOTERO_TYPE = "document"
@@ -136,6 +178,7 @@ SECONDARY_TITLE_FIELDS = (
     "bookTitle",
     "proceedingsTitle",
     "websiteTitle",
+    "blogTitle",
     "seriesTitle",
     "series",
 )
@@ -340,9 +383,43 @@ def creators_key(creators: list) -> list:
 # Database row -> Zotero item data
 # ---------------------------------------------------------------------------
 
-def guess_zotero_type(reference_type: Optional[str], pub_type: Optional[str]) -> str:
-    """Map reference_type/pub_type to a Zotero item type."""
-    return match_reference_type(reference_type, pub_type, ZOTERO_TYPE_MAP) or DEFAULT_ZOTERO_TYPE
+def guess_zotero_type(
+    reference_type: Optional[str], pub_type: Optional[str], type_of_work: Optional[str] = None
+) -> str:
+    """Map reference_type/pub_type to a Zotero item type.
+
+    For "Audiovisual Material" (a film), type_of_work picks a closer type
+    such as podcast, artwork or videoRecording (AUDIOVISUAL_WORK_MAP).
+    """
+    item_type = match_reference_type(reference_type, pub_type, ZOTERO_TYPE_MAP) or DEFAULT_ZOTERO_TYPE
+    if item_type == "film":
+        item_type = match_reference_type(type_of_work, None, AUDIOVISUAL_WORK_MAP) or item_type
+    return item_type
+
+
+def primary_creator_type(item_type: str) -> str:
+    """The creator role Zotero gives an item type's main creators."""
+    return PRIMARY_CREATOR_TYPE.get(item_type, "author")
+
+
+def retype_creators(creators: list, item_type: str, old_type: str = "") -> list:
+    """Give item_type's primary role to creators holding "author" or
+    old_type's primary role. Other roles (editor, contributor, ...) stay.
+
+    Args:
+        creators: Zotero creator dicts.
+        item_type: The item type being written.
+        old_type: The item's type before a type change, if any.
+
+    Returns:
+        A new list; the input is not changed.
+    """
+    role = primary_creator_type(item_type)
+    from_roles = {"author", primary_creator_type(old_type)} if old_type else {"author"}
+    return [
+        dict(c, creatorType=role) if c.get("creatorType", "author") in from_roles else c
+        for c in creators
+    ]
 
 
 def db_fields(row: Any, template: dict) -> dict:
@@ -376,7 +453,8 @@ def db_fields(row: Any, template: dict) -> dict:
                 put(name, value)
                 return
 
-    creators = [creator_from_author(a) for a in split_authors_list(_get(row, "author"))]
+    role = primary_creator_type(item_type)
+    creators = [creator_from_author(a, role) for a in split_authors_list(_get(row, "author"))]
     if item_type in EDITOR_TYPES:
         creators += [
             creator_from_author(a, "editor") for a in split_authors_list(_get(row, "secondary_author"))
@@ -687,7 +765,9 @@ def plan_row(
     """Decide what to do with one database row and its Zotero item, if any."""
     pid = str(_get(row, "publication_id"))
     pub_number = _get(row, "pub_number")
-    new_type = guess_zotero_type(_get(row, "reference_type"), _get(row, "pub_type"))
+    new_type = guess_zotero_type(
+        _get(row, "reference_type"), _get(row, "pub_type"), _get(row, "type_of_work")
+    )
     template = templates.get(new_type)
     wanted = db_fields(row, template)
     note_text = build_source_note(_get(row, "notes"), pid, pub_number, _get(row, "catalog_id"))
@@ -698,12 +778,16 @@ def plan_row(
     else:
         old_type = existing.get("itemType", "")
         data = convert_type(existing, template) if old_type != new_type else dict(existing)
+        if old_type != new_type:
+            data["creators"] = retype_creators(data.get("creators", []), new_type, old_type)
         data["tags"] = [dict(t) for t in existing.get("tags", [])]
 
     creators, creator_detail = resolve_creators(
         wanted["creators"], (existing or {}).get("creators", []), norm_doi(_get(row, "doi")), cfg
     )
-    wanted["creators"] = creators
+    # A DOI lookup returns "author"s, and a kept Zotero list may still carry
+    # the old type's role.
+    wanted["creators"] = retype_creators(creators, new_type, old_type)
     changes = apply_fields(data, wanted, pub_number)
     if existing is not None and old_type != new_type:
         changes.insert(0, "itemType")
