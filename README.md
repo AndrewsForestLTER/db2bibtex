@@ -261,6 +261,15 @@ the same DOI or title.
 
 ## Harvesting EDI data package citations (edi2zotero)
 
+> **edi2zotero has moved to its own repository:**
+> <https://github.com/AndrewsForestLTER/edi2zotero>. The standalone version
+> works for any EDI scope and has its own DOI
+> ([10.5281/zenodo.25342964](https://doi.org/10.5281/zenodo.25342964)). The copy below (the
+> `edi2zotero` command and the GUI's **EDI Datasets** tab) still works in
+> db2bibtex 1.4.x but gets no new features, and will be removed in v1.5.0.
+> To keep db2bibtex-sync from touching the publications, set
+> `protect_note_prefix = Source DB` in the standalone tool's config.
+
 `edi2zotero` keeps one Zotero **Dataset** item per Andrews data package
 published on the Environmental Data Initiative (EDI), always on the
 package's newest revision, so library users can filter by item type. It is
